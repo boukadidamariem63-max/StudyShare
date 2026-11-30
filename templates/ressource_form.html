@@ -40,7 +40,7 @@
           <label class="form-label">Diplôme</label>
           <select name="diplome" class="form-select" required>
             <option value="">-- Choisir le diplôme --</option>
-            {% for d in ['GT', 'IDSD', 'GII', 'GEC'] %}
+            {% for d in [ 'IDSD','GT', 'GII', 'GEC'] %}
               <option value="{{ d }}"
                 {% if ressource and ressource.diplome == d %}selected{% endif %}>
                 Cycle ingénieur - {{ d }}
