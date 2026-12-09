@@ -1,0 +1,89 @@
+<style>
+  #chat-bouton { position: fixed; right: 20px; bottom: 20px; z-index: 1050; }
+  #chat-panneau { position: fixed; right: 20px; bottom: 80px; width: 340px; max-width: 92vw;
+                  height: 440px; z-index: 1050; display: none; flex-direction: column; }
+  #chat-messages { flex: 1; overflow-y: auto; padding: 10px; background: #f8f9fa; }
+  .msg { margin-bottom: 8px; padding: 8px 10px; border-radius: 10px; max-width: 90%;
+         word-wrap: break-word; }
+  .msg.bot { background: #fff; border: 1px solid #dee2e6; }
+  .msg.moi { background: #0d6efd; color: #fff; margin-left: auto; }
+</style>
+
+<button id="chat-bouton" class="btn btn-primary rounded-pill shadow">StudyShare AI</button>
+
+<div id="chat-panneau" class="card shadow">
+  <div class="card-header bg-primary text-white d-flex justify-content-between">
+    <strong>StudyShare AI</strong>
+    <button id="chat-fermer" class="btn-close btn-close-white" aria-label="Fermer"></button>
+  </div>
+  <div id="chat-messages"></div>
+  <div class="card-footer p-2 d-flex gap-2">
+    <input id="chat-input" class="form-control form-control-sm" maxlength="300"
+           placeholder="Ex : un TD de réseaux...">
+    <button id="chat-envoyer" class="btn btn-sm btn-primary">Envoyer</button>
+  </div>
+</div>
+
+<script>
+(function () {
+  const panneau = document.getElementById("chat-panneau");
+  const zone = document.getElementById("chat-messages");
+  const input = document.getElementById("chat-input");
+
+  function ajouter(texte, classe) {
+    const div = document.createElement("div");
+    div.className = "msg " + classe;
+    div.textContent = texte;           // textContent : jamais de HTML injecté
+    zone.appendChild(div);
+    zone.scrollTop = zone.scrollHeight;
+    return div;
+  }
+
+  function ouvrir() {
+    panneau.style.display = "flex";
+    if (!zone.children.length) {
+      ajouter("Bonjour ! Je peux t'aider à trouver des ressources. "
+              + "Essaie : « cours de java 1ère année ».", "bot");
+    }
+    input.focus();
+  }
+
+  document.getElementById("chat-bouton").onclick = () =>
+    panneau.style.display === "flex" ? (panneau.style.display = "none") : ouvrir();
+  document.getElementById("chat-fermer").onclick = () => (panneau.style.display = "none");
+
+  function envoyer() {
+    const message = input.value.trim();
+    if (!message) return;
+    ajouter(message, "moi");
+    input.value = "";
+    const attente = ajouter("...", "bot");
+
+    fetch("{{ url_for('api_chat') }}", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({message: message})
+    })
+      .then(r => r.json())
+      .then(data => {
+        attente.textContent = data.reponse;
+        (data.ressources || []).forEach(r => {
+          const lien = document.createElement("a");
+          lien.href = r.url;
+          lien.textContent = r.titre;
+          lien.className = "d-block fw-bold mt-1";
+          const detail = document.createElement("small");
+          detail.className = "text-muted d-block";
+          detail.textContent = r.matiere + " · " + r.categorie + " · " + r.niveau;
+          attente.appendChild(lien);
+          attente.appendChild(detail);
+        });
+        zone.scrollTop = zone.scrollHeight;
+      })
+      .catch(() => { attente.textContent = "Désolé, une erreur s'est produite."; });
+  }
+
+  document.getElementById("chat-envoyer").onclick = envoyer;
+  input.addEventListener("keydown", e => { if (e.key === "Enter") envoyer(); });
+})();
+</script>

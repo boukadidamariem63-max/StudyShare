@@ -14,6 +14,9 @@ from db import get_db
 import pymysql
 import uuid
 
+from flask import jsonify
+from ai.chatbot import repondre
+
 app = Flask(__name__)            #creation de l'application Flask
 app.config.from_object(Config)        #definition de la configuration de l'application à partir de la classe Config
 app.config["UPLOAD_FOLDER"] = os.path.join(app.root_path, "static", "uploads")    #donne à Flask le chemin complet du dossier static/uploads, pour que les fichiers soient toujours enregistrés au bon endroit.
@@ -1323,7 +1326,22 @@ def profil():
 
     return render_template("profil.html")
 
-
+@app.route("/api/chat", methods=["POST"])
+@login_required
+def api_chat():
+    data = request.get_json(silent=True) or {}
+    message = (data.get("message") or "").strip()[:300]
+    if not message:
+        return jsonify({"reponse": "Écris-moi une question.", "ressources": []})
+    res = repondre(message, current_user.id)
+    return jsonify({
+        "reponse": res["reponse"],
+        "ressources": [
+            {"titre": r["titre"], "matiere": r["matiere"], "categorie": r["categorie"],
+             "niveau": r["niveau"], "url": url_for("detail", id=r["id_ressource"])}
+            for r in res["ressources"]
+        ],
+    })
 
 # Point de démarrage : ce bloc s’exécute quand on lance `python app.py`.
 # debug=True active le mode développement (à désactiver en production).
