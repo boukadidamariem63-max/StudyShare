@@ -1,6 +1,6 @@
 class Config:
     SECRET_KEY = "change-moi-plus-tard"       #	Clé secrète utilisée pour sécuriser les sessions.
-    MAX_CONTENT_LENGTH = 15 * 1024 * 1024  # 10 Mo max par fichier
+    MAX_CONTENT_LENGTH = 15 * 1024 * 1024  # 15 Mo max par fichier
     UPLOAD_FOLDER = "static/uploads"      # Dossier où les fichiers téléchargés seront stockés.  
 
     DB_HOST = "localhost"    # Adresse du serveur de base de données/MYSQL
