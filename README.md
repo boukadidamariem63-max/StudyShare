@@ -50,7 +50,7 @@ La structure complète est dans `database.sql`.
 
 ## Formats acceptés
 
-PDF, DOCX, PPTX, DOC, PPT, XLSX, TXT, IPYNB. Taille maximale : 15 Mo.
+PDF, DOCX, PPTX, DOC, PPT, XLSX, TXT, IPYNB. Taille maximale : 10 Mo.
 
 
 
