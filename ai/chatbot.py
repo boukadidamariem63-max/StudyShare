@@ -139,7 +139,7 @@ def _chercher(filtres, mots, limite=5):
                 "JOIN matiere m ON r.id_matiere = m.id_matiere "
                 "JOIN categorie c ON r.id_categorie = c.id_categorie "
                 "WHERE " + " AND ".join(where) + " LIMIT 200", params)
-            rows = cur.fetchall()
+            rows = list(cur.fetchall())
     finally:
         conn.close()
 
@@ -154,10 +154,8 @@ def _chercher(filtres, mots, limite=5):
         notes.sort(key=lambda x: (x[0], x[1]), reverse=True)
         rows = [r for _, _, r in notes]
     else:
-        rows.sort(key=lambda r: r["nb_telechargements"] or 0, reverse=True)
+        rows = sorted(rows, key=lambda r: r["nb_telechargements"] or 0, reverse=True)
     return rows[:limite]
-
-
 def _populaires(limite=5):
     conn = get_db()
     try:

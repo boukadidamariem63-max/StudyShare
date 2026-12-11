@@ -1,4 +1,5 @@
 import os
+import time
 from datetime import date
 
 from dotenv import load_dotenv
@@ -8,6 +9,7 @@ from google.genai import types
 load_dotenv()
 
 MODELE = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+MODELE_SECOURS = os.getenv("GEMINI_MODEL_SECOURS", "gemini-3.5-flash")
 LIMITE_PAR_JOUR = int(os.getenv("IA_LIMITE_JOUR", "15"))
 
 _client = None
@@ -46,22 +48,38 @@ def _rembourser(user_id):
 
 
 def generer(prompt, user_id, json_mode=False, temperature=0.4):
-    """Envoie le prompt à Gemini et renvoie le texte de la réponse."""
+    """Envoie le prompt à Gemini (2 essais + modèle de secours si surcharge)."""
     _compter(user_id)
+    config = types.GenerateContentConfig(
+        temperature=temperature,
+        response_mime_type="application/json" if json_mode else "text/plain",
+    )
+    essais = [MODELE, MODELE, MODELE_SECOURS]
+    texte, msg = "", ""
     try:
-        config = types.GenerateContentConfig(
-            temperature=temperature,
-            response_mime_type="application/json" if json_mode else "text/plain",
-        )
-        rep = _get_client().models.generate_content(
-            model=MODELE, contents=prompt, config=config)
-        texte = (rep.text or "").strip()
+        client = _get_client()
     except IAErreur:
         _rembourser(user_id)
         raise
-    except Exception as e:
+
+    for i, modele in enumerate(essais):
+        try:
+            rep = client.models.generate_content(
+                model=modele, contents=prompt, config=config)
+            texte, msg = (rep.text or "").strip(), ""
+            break
+        except Exception as e:
+            msg = str(e)
+            print("ERREUR GEMINI :", modele, msg[:150])
+            if ("503" in msg or "UNAVAILABLE" in msg) and i < len(essais) - 1:
+                time.sleep(2)
+                continue
+            break
+
+    if msg:
         _rembourser(user_id)
-        msg = str(e)
+        if "503" in msg or "UNAVAILABLE" in msg:
+            raise IAErreur("L'IA est surchargée en ce moment. Réessaie dans quelques secondes.")
         if "429" in msg or "RESOURCE_EXHAUSTED" in msg:
             raise IAErreur("Le quota gratuit de l'IA est atteint pour le moment. "
                            "Réessaie dans quelques minutes.")
@@ -71,5 +89,6 @@ def generer(prompt, user_id, json_mode=False, temperature=0.4):
             raise IAErreur("La clé de l'IA est refusée. Vérifie GEMINI_API_KEY.")
         raise IAErreur("Le service IA est indisponible pour le moment.")
     if not texte:
+        _rembourser(user_id)
         raise IAErreur("L'IA n'a rien renvoyé. Reformule ta demande.")
     return texte
