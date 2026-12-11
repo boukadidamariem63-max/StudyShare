@@ -17,7 +17,7 @@ except Exception as e:
     print("ERREUR liste :", str(e)[:200])
 
 # Remplace par 2 ou 3 noms de la liste ci-dessus (sans le préfixe "models/")
-MODELES = ["gemini-3.5-flash-lite"]
+MODELES = ["gemini-3.5-flash"]
 
 
 def test(modele, avec_recherche):

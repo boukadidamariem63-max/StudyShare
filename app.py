@@ -17,6 +17,11 @@ import uuid
 from flask import jsonify
 from ai.chatbot import repondre
 
+from flask import jsonify
+from ai.gemini_client import IAErreur
+from ai.cours_ia import creer_cours, creer_qcm, repondre_question, resumer_cours
+from ai.chatbot import repondre
+
 app = Flask(__name__)            #creation de l'application Flask
 app.config.from_object(Config)        #definition de la configuration de l'application à partir de la classe Config
 app.config["UPLOAD_FOLDER"] = os.path.join(app.root_path, "static", "uploads")    #donne à Flask le chemin complet du dossier static/uploads, pour que les fichiers soient toujours enregistrés au bon endroit.
@@ -1332,16 +1337,64 @@ def api_chat():
     data = request.get_json(silent=True) or {}
     message = (data.get("message") or "").strip()[:300]
     if not message:
-        return jsonify({"reponse": "Écris-moi une question.", "ressources": []})
+        return jsonify({"reponse": "Écris-moi une question.", "ressources": [], "sujet_ia": None})
     res = repondre(message, current_user.id)
     return jsonify({
         "reponse": res["reponse"],
+        "sujet_ia": res.get("sujet_ia"),
         "ressources": [
             {"titre": r["titre"], "matiere": r["matiere"], "categorie": r["categorie"],
-             "niveau": r["niveau"], "url": url_for("detail", id=r["id_ressource"])}
+             "niveau": r.get("niveau", ""), "url": url_for("detail", id=r["id_ressource"])}
             for r in res["ressources"]
         ],
     })
+
+@app.route("/ia")
+@login_required
+def ia_page():
+    return render_template("ia.html", sujet=request.args.get("sujet", "")[:100])
+
+
+@app.route("/api/ia/cours", methods=["POST"])
+@login_required
+def api_ia_cours():
+    data = request.get_json(silent=True) or {}
+    try:
+        cours = creer_cours(data.get("sujet"), data.get("niveau"), current_user.id)
+        return jsonify({"cours": cours})
+    except IAErreur as e:
+        return jsonify({"erreur": str(e)}), 400
+
+
+@app.route("/api/ia/qcm", methods=["POST"])
+@login_required
+def api_ia_qcm():
+    data = request.get_json(silent=True) or {}
+    try:
+        qcm = creer_qcm(data.get("cours"), data.get("nombre", 5), current_user.id)
+        return jsonify({"qcm": qcm})
+    except IAErreur as e:
+        return jsonify({"erreur": str(e)}), 400
+
+
+@app.route("/api/ia/question", methods=["POST"])
+@login_required
+def api_ia_question():
+    data = request.get_json(silent=True) or {}
+    try:
+        rep = repondre_question(data.get("cours"), data.get("question"), current_user.id)
+        return jsonify({"reponse": rep})
+    except IAErreur as e:
+        return jsonify({"erreur": str(e)}), 400
+
+@app.route("/api/ia/resume", methods=["POST"])
+@login_required
+def api_ia_resume():
+    data = request.get_json(silent=True) or {}
+    try:
+        return jsonify({"resume": resumer_cours(data.get("cours"), current_user.id)})
+    except IAErreur as e:
+        return jsonify({"erreur": str(e)}), 400
 
 # Point de démarrage : ce bloc s’exécute quand on lance `python app.py`.
 # debug=True active le mode développement (à désactiver en production).

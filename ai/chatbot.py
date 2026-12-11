@@ -1,8 +1,11 @@
 import re
 import unicodedata
-
-from ai.recommender import recommandations_pour
 from db import get_db
+
+try:
+    from ai.recommender import recommandations_pour
+except ImportError:          # le recommender est optionnel
+    recommandations_pour = None
 
 STOP = {
     "je", "j", "tu", "il", "on", "nous", "vous", "moi", "mon", "mes", "ma", "ton", "tes",
@@ -13,7 +16,13 @@ STOP = {
     "aimerais", "peux", "avez", "existe", "disponible", "svp", "stp", "merci",
     "bonjour", "salut", "ressource", "ressources", "document", "documents",
     "fichier", "fichiers", "niveau", "annee", "diplome", "quelque", "quelques", "chose",
-    "des", "ere", "eme", "ieme",
+    "ere", "eme", "ieme",
+}
+STOP_SUJET = {
+    "apprendre", "mais", "ne", "pas", "aucun", "aucune", "cours", "td", "tp", "examen",
+    "examens", "exercice", "exercices", "comprendre", "reviser", "revoir", "explique",
+    "expliquer", "explication", "propos", "sais", "savoir", "comment", "faire",
+    "introduction", "aide", "aider",
 }
 SYNONYMES_CATEGORIE = {
     "td": ["td", "exercice", "exercices", "travaux diriges"],
@@ -28,14 +37,25 @@ MOTS_RECO = {"recommande", "recommandation", "recommandations", "suggere", "sugg
 MOTS_POPULAIRES = {"populaire", "populaires", "telecharge", "telecharges", "tendance"}
 
 AIDE = ("Je suis StudyShare AI. Demande-moi par exemple : « un TD de réseaux », "
-        "« cours de java 1ère année », « examen de bases de données IDSD », "
-        "« recommande-moi des ressources » ou « les plus téléchargées ».")
+        "« cours de java 1ère année » ou « les plus téléchargées ». "
+        "Si je ne trouve rien, je peux générer un cours avec l'IA.")
 
 
 def norm(texte):
     t = unicodedata.normalize("NFD", (texte or "").lower())
     t = "".join(c for c in t if unicodedata.category(c) != "Mn")
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]", " ", t)).strip()
+
+
+def deviner_sujet(message):
+    gardes = []
+    for mot in re.findall(r"\w+", message):
+        n = norm(mot)
+        if (len(n) < 2 or n in STOP or n in STOP_SUJET or n.isdigit()
+                or re.fullmatch(r"[1-5](?:ere|eme|ieme|er|e)|l[1-5]", n)):
+            continue
+        gardes.append(mot)
+    return " ".join(gardes)[:100]
 
 
 def _referentiels():
@@ -160,19 +180,19 @@ def repondre(message, user_id):
     tokens = msg.split()
 
     if not tokens:
-        return {"reponse": AIDE, "ressources": []}
+        return {"reponse": AIDE, "ressources": [], "sujet_ia": None}
 
-    if MOTS_RECO & set(tokens) or "pour moi" in msg:
+    if recommandations_pour and (MOTS_RECO & set(tokens) or "pour moi" in msg):
         rows = recommandations_pour(user_id, 5)
         txt = ("Voici des ressources qui pourraient t'intéresser :" if rows
                else "Je n'ai pas encore assez de données pour te recommander quelque chose.")
-        return {"reponse": txt, "ressources": rows}
+        return {"reponse": txt, "ressources": rows, "sujet_ia": None}
 
     if MOTS_POPULAIRES & set(tokens):
         rows = _populaires()
         txt = ("Les ressources les plus téléchargées :" if rows
                else "Il n'y a pas encore de ressources.")
-        return {"reponse": txt, "ressources": rows}
+        return {"reponse": txt, "ressources": rows, "sujet_ia": None}
 
     matieres, categories, niveaux, diplomes = _referentiels()
     filtres, utilises = _detecter(msg, tokens, matieres, categories, niveaux, diplomes)
@@ -185,11 +205,14 @@ def repondre(message, user_id):
 
     if not a_filtre and not mots:
         if SALUTATIONS & set(tokens):
-            return {"reponse": "Bonjour ! " + AIDE, "ressources": []}
-        return {"reponse": AIDE, "ressources": []}
+            return {"reponse": "Bonjour ! " + AIDE, "ressources": [], "sujet_ia": None}
+        return {"reponse": AIDE, "ressources": [], "sujet_ia": None}
 
     rows = _chercher(filtres, mots)
     if rows:
-        return {"reponse": f"J'ai trouvé {len(rows)} ressource(s) pour toi :", "ressources": rows}
-    return {"reponse": "Je n'ai rien trouvé. Essaie avec d'autres mots, ou retire un critère "
-                       "(niveau, diplôme…).", "ressources": []}
+        return {"reponse": f"J'ai trouvé {len(rows)} ressource(s) pour toi :",
+                "ressources": rows, "sujet_ia": None}
+
+    sujet = deviner_sujet(message)
+    return {"reponse": "Je n'ai trouvé aucune ressource correspondante sur la plateforme.",
+            "ressources": [], "sujet_ia": sujet if len(sujet) >= 3 else None}

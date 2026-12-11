@@ -1,12 +1,16 @@
 <style>
   #chat-bouton { position: fixed; right: 20px; bottom: 20px; z-index: 1050; }
-  #chat-panneau { position: fixed; right: 20px; bottom: 80px; width: 340px; max-width: 92vw;
-                  height: 440px; z-index: 1050; display: none; flex-direction: column; }
+  #chat-panneau { position: fixed; right: 20px; bottom: 80px; width: 400px; max-width: 94vw;
+                  height: 540px; max-height: 80vh; z-index: 1050; display: none;
+                  flex-direction: column; }
   #chat-messages { flex: 1; overflow-y: auto; padding: 10px; background: #f8f9fa; }
-  .msg { margin-bottom: 8px; padding: 8px 10px; border-radius: 10px; max-width: 90%;
+  .msg { margin-bottom: 8px; padding: 8px 10px; border-radius: 10px; max-width: 95%;
          word-wrap: break-word; }
   .msg.bot { background: #fff; border: 1px solid #dee2e6; }
   .msg.moi { background: #0d6efd; color: #fff; margin-left: auto; }
+  .msg.cours { white-space: pre-wrap; max-height: 260px; overflow-y: auto; font-size: .88rem; }
+  .msg-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .qcm-q { padding: 6px; margin-bottom: 6px; }
 </style>
 
 <button id="chat-bouton" class="btn btn-primary rounded-pill shadow">StudyShare AI</button>
@@ -17,6 +21,11 @@
     <button id="chat-fermer" class="btn-close btn-close-white" aria-label="Fermer"></button>
   </div>
   <div id="chat-messages"></div>
+  <div id="chat-mode" class="small px-2 py-1 bg-warning-subtle justify-content-between"
+       style="display:none">
+    <span>Mode : questions sur le cours</span>
+    <a href="#" id="chat-quitter">Quitter</a>
+  </div>
   <div class="card-footer p-2 d-flex gap-2">
     <input id="chat-input" class="form-control form-control-sm" maxlength="300"
            placeholder="Ex : un TD de réseaux...">
@@ -29,61 +38,246 @@
   const panneau = document.getElementById("chat-panneau");
   const zone = document.getElementById("chat-messages");
   const input = document.getElementById("chat-input");
+  const barreMode = document.getElementById("chat-mode");
+  const PLACEHOLDER = "Ex : un TD de réseaux...";
+  const URLS = {
+    chat: "{{ url_for('api_chat') }}",
+    cours: "{{ url_for('api_ia_cours') }}",
+    resume: "{{ url_for('api_ia_resume') }}",
+    qcm: "{{ url_for('api_ia_qcm') }}",
+    question: "{{ url_for('api_ia_question') }}"
+  };
+  let cours = "";
+  let modeQuestion = false;
+  let compteurQcm = 0;
+
+  function defiler() { zone.scrollTop = zone.scrollHeight; }
 
   function ajouter(texte, classe) {
     const div = document.createElement("div");
     div.className = "msg " + classe;
     div.textContent = texte;           // textContent : jamais de HTML injecté
     zone.appendChild(div);
-    zone.scrollTop = zone.scrollHeight;
+    defiler();
     return div;
+  }
+
+  function creerBouton(libelle, classe, action) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = classe;
+    b.textContent = libelle;
+    b.onclick = action;
+    return b;
+  }
+
+  async function post(url, corps) {
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(corps)
+      });
+      let data = {};
+      try { data = await res.json(); } catch (e) {}
+      if (!res.ok) { return {erreur: data.erreur || "Erreur du serveur."}; }
+      return data;
+    } catch (e) {
+      return {erreur: "Erreur réseau."};
+    }
+  }
+
+  async function avecAttente(bouton, travail) {
+    const libelle = bouton.textContent;
+    bouton.disabled = true;
+    bouton.textContent = "Patiente...";
+    try { await travail(); }
+    finally { bouton.disabled = false; bouton.textContent = libelle; }
+  }
+
+  function entrerModeQuestion() {
+    modeQuestion = true;
+    barreMode.style.display = "flex";
+    input.placeholder = "Ta question sur le cours...";
+    ajouter("Pose ta question sur le cours. Clique sur « Quitter » pour revenir à la recherche.", "bot");
+    input.focus();
+  }
+
+  function quitterModeQuestion() {
+    modeQuestion = false;
+    barreMode.style.display = "none";
+    input.placeholder = PLACEHOLDER;
+  }
+
+  document.getElementById("chat-quitter").onclick = function (e) {
+    e.preventDefault();
+    quitterModeQuestion();
+    ajouter("Retour à la recherche de ressources.", "bot");
+  };
+
+  function afficherQCM(qcm) {
+    const id = ++compteurQcm;
+    const bulle = document.createElement("div");
+    bulle.className = "msg bot";
+    qcm.forEach(function (q, i) {
+      const bloc = document.createElement("div");
+      bloc.className = "qcm-q border rounded";
+      const t = document.createElement("div");
+      t.className = "fw-bold small";
+      t.textContent = (i + 1) + ". " + q.question;
+      bloc.appendChild(t);
+      q.choix.forEach(function (c, j) {
+        const label = document.createElement("label");
+        label.className = "d-block small";
+        const radio = document.createElement("input");
+        radio.type = "radio";
+        radio.name = "qcm" + id + "_" + i;
+        radio.value = j;
+        label.appendChild(radio);
+        label.appendChild(document.createTextNode(" " + c));
+        bloc.appendChild(label);
+      });
+      const expl = document.createElement("div");
+      expl.className = "small text-muted mt-1";
+      expl.style.display = "none";
+      bloc.appendChild(expl);
+      bulle.appendChild(bloc);
+    });
+    const score = document.createElement("div");
+    score.className = "fw-bold small mt-1";
+    const corriger = creerBouton("Corriger", "btn btn-sm btn-success", function () {
+      let bons = 0;
+      const blocs = bulle.querySelectorAll(".qcm-q");
+      qcm.forEach(function (q, i) {
+        const choisi = bulle.querySelector('input[name="qcm' + id + '_' + i + '"]:checked');
+        const bon = choisi && parseInt(choisi.value, 10) === q.bonne_reponse;
+        if (bon) { bons++; }
+        blocs[i].classList.remove("border-success", "border-danger");
+        blocs[i].classList.add(bon ? "border-success" : "border-danger");
+        const expl = blocs[i].lastChild;
+        expl.textContent = (bon ? "Correct. " : "Bonne réponse : " + q.choix[q.bonne_reponse] + ". ")
+                           + (q.explication || "");
+        expl.style.display = "block";
+      });
+      score.textContent = "Score : " + bons + " / " + qcm.length;
+    });
+    bulle.appendChild(corriger);
+    bulle.appendChild(score);
+    zone.appendChild(bulle);
+    defiler();
+  }
+
+  function afficherCours(texte) {
+    cours = texte;
+    quitterModeQuestion();
+    ajouter(texte, "bot cours");
+    ajouter("Généré par l'IA, à vérifier avant de t'y fier.", "bot");
+
+    const actions = document.createElement("div");
+    actions.className = "msg-actions";
+    actions.appendChild(creerBouton("Résumé", "btn btn-sm btn-outline-primary", function () {
+      const b = this;
+      avecAttente(b, async function () {
+        const data = await post(URLS.resume, {cours: cours});
+        ajouter(data.erreur || data.resume || "Pas de résumé.", "bot");
+      });
+    }));
+    actions.appendChild(creerBouton("QCM", "btn btn-sm btn-outline-primary", function () {
+      const b = this;
+      avecAttente(b, async function () {
+        const data = await post(URLS.qcm, {cours: cours, nombre: 5});
+        if (data.erreur) { ajouter(data.erreur, "bot"); return; }
+        afficherQCM(data.qcm);
+      });
+    }));
+    actions.appendChild(creerBouton("Poser une question", "btn btn-sm btn-outline-primary",
+                                    entrerModeQuestion));
+    zone.appendChild(actions);
+    defiler();
+  }
+
+  function proposerIA(sujet) {
+    const boite = document.createElement("div");
+    boite.className = "msg bot";
+    const info = document.createElement("div");
+    info.className = "small";
+    info.textContent = "L'IA peut générer un cours sur ce sujet (contenu non vérifié). "
+                       + "Corrige le sujet si besoin :";
+    const champ = document.createElement("input");
+    champ.className = "form-control form-control-sm my-1";
+    champ.maxLength = 100;
+    champ.value = sujet;
+    const niveau = document.createElement("select");
+    niveau.className = "form-select form-select-sm mb-1";
+    ["1ère année", "2ème année", "3ème année"].forEach(function (n) {
+      const o = document.createElement("option");
+      o.textContent = n;
+      niveau.appendChild(o);
+    });
+    const go = creerBouton("Générer un cours avec l'IA", "btn btn-sm btn-primary", function () {
+      avecAttente(go, async function () {
+        const data = await post(URLS.cours, {sujet: champ.value, niveau: niveau.value});
+        if (data.erreur) { ajouter(data.erreur, "bot"); return; }
+        afficherCours(data.cours);
+      });
+    });
+    boite.appendChild(info);
+    boite.appendChild(champ);
+    boite.appendChild(niveau);
+    boite.appendChild(go);
+    zone.appendChild(boite);
+    defiler();
   }
 
   function ouvrir() {
     panneau.style.display = "flex";
     if (!zone.children.length) {
       ajouter("Bonjour ! Je peux t'aider à trouver des ressources. "
-              + "Essaie : « cours de java 1ère année ».", "bot");
+              + "Essaie : « cours de java 1ère année ». "
+              + "Si je ne trouve rien, l'IA peut générer un cours.", "bot");
     }
     input.focus();
   }
 
-  document.getElementById("chat-bouton").onclick = () =>
-    panneau.style.display === "flex" ? (panneau.style.display = "none") : ouvrir();
-  document.getElementById("chat-fermer").onclick = () => (panneau.style.display = "none");
+  document.getElementById("chat-bouton").onclick = function () {
+    if (panneau.style.display === "flex") { panneau.style.display = "none"; }
+    else { ouvrir(); }
+  };
+  document.getElementById("chat-fermer").onclick = function () { panneau.style.display = "none"; };
 
-  function envoyer() {
+  async function envoyer() {
     const message = input.value.trim();
-    if (!message) return;
+    if (!message) { return; }
     ajouter(message, "moi");
     input.value = "";
     const attente = ajouter("...", "bot");
 
-    fetch("{{ url_for('api_chat') }}", {
-      method: "POST",
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({message: message})
-    })
-      .then(r => r.json())
-      .then(data => {
-        attente.textContent = data.reponse;
-        (data.ressources || []).forEach(r => {
-          const lien = document.createElement("a");
-          lien.href = r.url;
-          lien.textContent = r.titre;
-          lien.className = "d-block fw-bold mt-1";
-          const detail = document.createElement("small");
-          detail.className = "text-muted d-block";
-          detail.textContent = r.matiere + " · " + r.categorie + " · " + r.niveau;
-          attente.appendChild(lien);
-          attente.appendChild(detail);
-        });
-        zone.scrollTop = zone.scrollHeight;
-      })
-      .catch(() => { attente.textContent = "Désolé, une erreur s'est produite."; });
+    if (modeQuestion) {
+      const rep = await post(URLS.question, {cours: cours, question: message});
+      attente.textContent = rep.erreur || rep.reponse || "Pas de réponse.";
+      defiler();
+      return;
+    }
+
+    const data = await post(URLS.chat, {message: message});
+    if (data.erreur) { attente.textContent = data.erreur; return; }
+    attente.textContent = data.reponse || "Pas de réponse.";
+    (data.ressources || []).forEach(function (r) {
+      const lien = document.createElement("a");
+      lien.href = r.url;
+      lien.textContent = r.titre;
+      lien.className = "d-block fw-bold mt-1";
+      const detail = document.createElement("small");
+      detail.className = "text-muted d-block";
+      detail.textContent = r.matiere + " · " + r.categorie + " · " + r.niveau;
+      attente.appendChild(lien);
+      attente.appendChild(detail);
+    });
+    if (data.sujet_ia) { proposerIA(data.sujet_ia); }
+    defiler();
   }
 
   document.getElementById("chat-envoyer").onclick = envoyer;
-  input.addEventListener("keydown", e => { if (e.key === "Enter") envoyer(); });
+  input.addEventListener("keydown", function (e) { if (e.key === "Enter") { envoyer(); } });
 })();
 </script>
